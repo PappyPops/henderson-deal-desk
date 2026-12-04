@@ -80,6 +80,7 @@
       <button type="button" class="btn" id="saveDealBtn">＋ Save current deal</button>
       <button type="button" class="btn" id="importDealBtn">⭳ Import deal file</button>
       <input type="file" id="importDealFile" accept="application/json,.json" class="hidden">
+      <button type="button" class="btn" id="clearLogBtn" style="margin-left:auto">Clear all</button>
       <span id="logMsg" class="muted" style="flex:1;min-width:160px"></span>
     </div>
   </div>
@@ -134,7 +135,6 @@
     <div class="checkline"><input type="checkbox" id="isEntity"><label for="isEntity" style="margin:0">Business / entity buyer</label></div>
     <div id="personName" class="row" style="margin-top:10px">
       <div class="col"><label>First name</label><input type="text" id="firstName"></div>
-      <div class="col" style="max-width:90px"><label>MI</label><input type="text" id="middleInitial" maxlength="2"></div>
       <div class="col"><label>Middle name</label><input type="text" id="middleName"></div>
       <div class="col"><label>Last name</label><input type="text" id="lastName"></div>
     </div>
@@ -239,6 +239,17 @@
     <div id="units"></div>
     <button type="button" class="btn" id="addUnit">+ Add unit</button>
     <div class="note">Each unit prints its own LA Vehicle Application, Bill of Sale, and POA. A financed deal makes one UCC-1 listing all units.</div>
+  </div>
+
+  <div class="card">
+    <h2>Options / Adjustments <span class="muted" style="text-transform:none;letter-spacing:0">— optional; each line prints down the Bill of Sale left column</span></h2>
+    <div class="row" style="margin-bottom:2px">
+      <div class="col" style="max-width:66px"><label>Qty</label></div>
+      <div class="col" style="flex:3"><label>Description</label></div>
+      <div class="col" style="max-width:140px"><label>Price</label></div>
+    </div>
+    <div id="optLines"></div>
+    <div class="note">The line prices add up to the Bill of Sale "Net Options (b)" and roll into the subtotal. Leave blank if the deal has no itemized options.</div>
   </div>
 
   <div class="card">
@@ -588,7 +599,10 @@
   function mapBOS(d, u) {
     function n(x) { return parseFloat(money(x) || 0); }
     var pkg = u.price;
-    var optN = Math.abs(n(u.options));   // options always add
+    var optLines = (d.optionLines || []).filter(function (o) { return o && (o.desc || o.price); });
+    var optN;
+    if (optLines.length) { optN = 0; optLines.forEach(function (o) { optN += Math.abs(n(o.price)); }); }
+    else { optN = Math.abs(n(u.options)); }   // fall back to the per-unit lump amount
     var rebN = Math.abs(n(u.rebate));    // rebate always reduces (IDS shows it as a negative)
     var subtotal = n(pkg) + optN - rebN;
     var tax = d.taxExempt ? 0 : (u.tax || 0);
@@ -622,7 +636,12 @@
       { f: "unit1_price", v: money(pkg) },
       { f: "subtotal_a", v: money(pkg) }
     ];
-    if (optN) { out.push({ f: "opt1_qty", v: "1" }); out.push({ f: "opt1_size", v: u.optionsDesc || "ACCESSORIES" }); out.push({ f: "opt1_price", v: money(optN) }); out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) }); }
+    if (optLines.length) {
+      optLines.forEach(function (o, i) { var k = i + 1; out.push({ f: "opt" + k + "_qty", v: o.qty || "" }); out.push({ f: "opt" + k + "_size", v: o.desc || "" }); out.push({ f: "opt" + k + "_price", v: money(o.price) }); });
+      out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) });
+    } else if (optN) {
+      out.push({ f: "opt1_qty", v: "1" }); out.push({ f: "opt1_size", v: u.optionsDesc || "ACCESSORIES" }); out.push({ f: "opt1_price", v: money(optN) }); out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) });
+    }
     if (rebN) out.push({ f: "destination", v: money(rebN) });
     out.push({ f: "less_tradein", v: "0.00" });
     var taxLabel = d.taxExempt ? "EXEMPT" : (d.taxPct || "");
@@ -795,12 +814,12 @@
     d.innerHTML="<button type='button' class='rm'>remove</button><h3>Unit "+unitSeq+"</h3>"+
       "<div class='row'>"+
       "<div class='col' style='max-width:90px'><label>Year</label><input type='text' class='u_year' value='2026'></div>"+
-      "<div class='col'><label>Make</label><input type='text' class='u_make' value='KUBOTA'></div>"+
+      "<div class='col'><label>Make</label><input type='text' class='u_make' placeholder='KUBOTA / POLARIS'></div>"+
       "<div class='col'><label>Model</label><input type='text' class='u_model'></div>"+
       "<div class='col'><label>VIN / Serial</label><input type='text' class='u_vin'></div>"+
       "</div><div class='row' style='margin-top:8px'>"+
-      "<div class='col' style='max-width:120px'><label>Body</label><input type='text' class='u_body' value='UTV'></div>"+
-      "<div class='col'><label>Color</label><input type='text' class='u_color' value='ORANGE'></div>"+
+      "<div class='col' style='max-width:120px'><label>Body</label><input type='text' class='u_body' placeholder='UTV / RTV'></div>"+
+      "<div class='col'><label>Color</label><input type='text' class='u_color'></div>"+
       "<div class='col'><label>New / Used</label><select class='u_nu'><option value='new'>New</option><option value='used'>Used</option></select></div>"+
       "<div class='col'><label>Stock #</label><input type='text' class='u_stock'></div>"+
       "<div class='col'><label>Deal #</label><input type='text' class='u_deal'></div>"+
@@ -819,6 +838,11 @@
   // ---------- gather ----------
   function v(id){var e=$(id);return e?e.value.trim():"";}
   function num(id){return v(id);}
+  function gatherOptions(){
+    var arr=[];
+    for(var i=1;i<=8;i++){ var desc=v("ol"+i+"_desc"), price=v("ol"+i+"_price"), qty=v("ol"+i+"_qty"); if(desc||price){ arr.push({qty:qty,desc:desc,price:price}); } }
+    return arr;
+  }
   function lienObj(){
     if(!selectedBank||selectedBank.cash) return null;
     if(selectedBank.oneoff){
@@ -831,13 +855,14 @@
     var d={
       dealType:dealType, date:v("date"), po:v("po"), cust:v("cust"), salesAssociate:v("salesAssoc"),
       buyerIsEntity:$("isEntity").checked,
-      firstName:v("firstName"), middleInitial:v("middleInitial"), middleName:v("middleName"), lastName:v("lastName"),
+      firstName:v("firstName"), middleName:v("middleName"), middleInitial:(v("middleName")?v("middleName").charAt(0).toUpperCase():""), lastName:v("lastName"),
       entityName:v("entity"), ein:v("ein"),
       address:v("address"), city:v("city"), state:v("state"), zip:v("zip"), parish:v("parish"),
       phone:v("phone"), email:v("email"), dob:v("dob"), dl:v("dl"), dlState:v("dlState"),
       taxExempt:$("taxExempt").checked, taxPct:"", downPayment:num("f_down"),
       fees:{title:num("f_title"),doc:num("f_doc"),handling:num("f_handling"),license:num("f_license"),tire:num("f_tire"),mortgage:num("f_mortgage"),ucc:num("f_ucc"),wlf:num("f_wlf")},
       backend:{mechanical:v("be_mech"),gap:v("be_gap"),battery:v("be_batt"),theft:v("be_theft"),paint:v("be_paint"),prepaid:v("be_prepaid"),other1:{label:v("be_o1_label"),amt:v("be_o1_amt")},other2:{label:v("be_o2_label"),amt:v("be_o2_amt")}},
+      optionLines:gatherOptions(),
       lien:lienObj()
     };
     if($("hasCo").checked){
@@ -1130,6 +1155,14 @@
     };
     rd.readAsText(f);
   });
+
+  $("clearLogBtn").addEventListener("click",function(){ if(window.confirm("Delete ALL saved deals from this browser? This can't be undone.")){ logStore([]); renderLog(); $("logMsg").textContent="All saved deals cleared."; } });
+
+  // build the Options / Adjustments rows (ids ol1..ol8 so they snapshot/recall automatically)
+  (function(){ var w=$("optLines"); if(!w) return; var h=""; for(var i=1;i<=8;i++){ h+="<div class='row' style='margin-top:6px;align-items:center'>"+
+      "<div class='col' style='max-width:66px'><input type='text' id='ol"+i+"_qty' placeholder='Qty'></div>"+
+      "<div class='col' style='flex:3'><input type='text' id='ol"+i+"_desc' placeholder='Option / adjustment "+i+"'></div>"+
+      "<div class='col' style='max-width:140px'><input type='text' id='ol"+i+"_price' placeholder='Price'></div></div>"; } w.innerHTML=h; })();
 
   renderBanks(); renderForms(); renderLog();
 })();
