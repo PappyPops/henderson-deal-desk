@@ -55,6 +55,15 @@
   .checkline{display:flex;align-items:center;gap:8px;margin-top:8px}
   .checkline input{width:16px;height:16px;accent-color:var(--accent)}
   footer{max-width:1040px;margin:0 auto;padding:10px 20px 40px;color:var(--muted);font-size:12px}
+  .loglist{display:flex;flex-direction:column;gap:6px}
+  .logitem{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;background:#fafafa;padding:9px 12px;font-size:13px}
+  .logitem .li-main{flex:1;min-width:0}
+  .logitem .li-main b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .logitem .li-sub{color:var(--muted);font-size:11px}
+  .li-btn{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:var(--ink);white-space:nowrap}
+  .li-btn:hover{border-color:var(--accent)}
+  .li-del{color:var(--accent);border:0;background:none;cursor:pointer;font-size:18px;line-height:1;padding:2px 6px}
+  .logempty{color:var(--muted);font-size:12px;padding:4px 0}
 </style>
 </head>
 <body>
@@ -63,6 +72,17 @@
   <div class="tag">Deal Desk &nbsp;•&nbsp; Kubota · Polaris · White River Marine &nbsp;•&nbsp; offline</div>
 </header>
 <div class="wrap">
+
+  <div class="card" id="logCard">
+    <h2>Deal log <span class="muted" style="text-transform:none;letter-spacing:0">— finished deals are saved in this browser so you can recall &amp; tweak them without re-entering</span></h2>
+    <div id="logList" class="loglist"></div>
+    <div class="row" style="margin-top:10px;align-items:center">
+      <button type="button" class="btn" id="saveDealBtn">＋ Save current deal</button>
+      <button type="button" class="btn" id="importDealBtn">⭳ Import deal file</button>
+      <input type="file" id="importDealFile" accept="application/json,.json" class="hidden">
+      <span id="logMsg" class="muted" style="flex:1;min-width:160px"></span>
+    </div>
+  </div>
 
   <div class="card">
     <h2>1 · Deal type</h2>
@@ -283,7 +303,7 @@
 </div>
 
 <footer>
-  Runs entirely in your browser. No internet, no accounts, nothing saved anywhere but the PDFs you download. &nbsp;
+  Runs entirely in your browser — no internet, no accounts. Saved deals stay in this browser only (local storage on this computer) and are never uploaded; use Export / Import to move a deal to another computer. &nbsp;
   Dealer defaults: Henderson Implement &amp; Marine, LLC · 2351 E McNeese Street, Lake Charles, LA 70607 · code RP202400496RLHH.
 </footer>
 
@@ -924,7 +944,8 @@
     var mblob=new Blob([mbytes],{type:"application/pdf"}); var murl=URL.createObjectURL(mblob);
     var cb=$("combinedBtn"); cb.disabled=false;
     cb.onclick=function(){window.open(murl,"_blank");};
-    $("errbox").innerHTML="<div class='err' style='background:var(--okbg);color:#1f5138;border-color:#bcd9c8'><b>Done — "+filled.length+" document(s) generated.</b> Click \"Open combined PDF\" to print them all, or download individually below.</div>";
+    try{ saveCurrentDeal(true); }catch(e){}
+    $("errbox").innerHTML="<div class='err' style='background:var(--okbg);color:#1f5138;border-color:#bcd9c8'><b>Done — "+filled.length+" document(s) generated.</b> Click \"Open combined PDF\" to print them all, or download individually below. <span class='muted'>Saved to the deal log up top.</span></div>";
   }
 
   $("startBtn").addEventListener("click",function(){ generate().catch(function(e){ $("errbox").innerHTML="<div class='err'>Error: "+e.message+"</div>"; }); });
@@ -1012,7 +1033,105 @@
   }
   $("loadJsonBtn").addEventListener("click",loadJSON);
 
-  renderBanks(); renderForms();
+  // ---------- Deal log (saved deals, localStorage) ----------
+  var LOG_KEY="henderson_deallog_v1";
+  function logLoad(){ try{ return JSON.parse(localStorage.getItem(LOG_KEY)||"[]"); }catch(e){ return []; } }
+  function logStore(arr){ try{ localStorage.setItem(LOG_KEY, JSON.stringify(arr)); return true; }catch(e){ return false; } }
+  function escHtml(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(ch){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch];}); }
+  function fmtTime(ts){ var d=new Date(ts); return (d.getMonth()+1)+"/"+d.getDate()+"/"+String(d.getFullYear()).slice(2)+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}); }
+
+  function dealName(){
+    if($("isEntity").checked) return v("entity")||"(no name)";
+    var n=[v("lastName"),v("firstName")].filter(Boolean).join(", ");
+    return n||"(no name)";
+  }
+  function dealRef(){
+    var parts=[];
+    if(dealType==="marine"){ if(v("b_stock"))parts.push("Stk "+v("b_stock")); else if(v("b_model"))parts.push(v("b_model")); }
+    else { var u=$("units").firstElementChild; if(u){var st=u.querySelector(".u_stock"),md=u.querySelector(".u_model"); if(st&&st.value)parts.push("Stk "+st.value); else if(md&&md.value)parts.push(md.value);} var n=$("units").children.length; if(n>1)parts.push(n+" units"); }
+    if(v("cust"))parts.push("Cust "+v("cust"));
+    return parts.join(" · ");
+  }
+
+  function snapshotDeal(){
+    var snap={ ver:1, dealType:dealType, bankKey:selectedBank?selectedBank.key:null, forms:{}, fields:{}, checks:{}, units:[] };
+    Object.keys(selectedForms).forEach(function(k){snap.forms[k]=selectedForms[k];});
+    Array.prototype.forEach.call(document.querySelectorAll("input[id],select[id],textarea[id]"),function(e){
+      if(e.id==="importBox"||e.id==="importDealFile") return;
+      if(e.type==="checkbox"){ snap.checks[e.id]=e.checked; } else { snap.fields[e.id]=e.value; }
+    });
+    Array.prototype.forEach.call($("units").children,function(u){
+      function q(c){var e=u.querySelector("."+c);return e?e.value:"";}
+      snap.units.push({u_year:q("u_year"),u_make:q("u_make"),u_model:q("u_model"),u_vin:q("u_vin"),u_body:q("u_body"),u_color:q("u_color"),u_nu:q("u_nu"),u_stock:q("u_stock"),u_deal:q("u_deal"),u_price:q("u_price"),u_options:q("u_options"),u_optdesc:q("u_optdesc"),u_rebate:q("u_rebate"),u_tax:q("u_tax")});
+    });
+    return snap;
+  }
+
+  function restoreDeal(snap){
+    if(!snap) return;
+    var want = snap.dealType==="equipment"?"equipment":"marine";
+    Array.prototype.forEach.call($("typeSeg").children,function(b){ b.classList.toggle("on", b.getAttribute("data-type")===want); });
+    dealType=want;
+    $("marineCard").classList.toggle("hidden",want!=="marine");
+    $("equipCard").classList.toggle("hidden",want!=="equipment");
+    var bk=null; BANKS.forEach(function(b){if(b.key===snap.bankKey)bk=b;});
+    selectedBank=bk; renderBanks(); pickBank();
+    if(snap.forms){ Object.keys(selectedForms).forEach(function(k){delete selectedForms[k];}); Object.keys(snap.forms).forEach(function(k){selectedForms[k]=snap.forms[k];}); }
+    renderForms();
+    if(snap.fields){ Object.keys(snap.fields).forEach(function(id){ var e=$(id); if(e && e.type!=="checkbox") e.value=snap.fields[id]; }); }
+    if(snap.checks){ Object.keys(snap.checks).forEach(function(id){ var e=$(id); if(e&&e.type==="checkbox") e.checked=!!snap.checks[id]; }); }
+    ["isEntity","taxExempt","hasCo"].forEach(function(id){ var e=$(id); if(e) e.dispatchEvent(new Event("change")); });
+    $("units").innerHTML=""; unitSeq=0;
+    if(want==="equipment"){
+      (snap.units&&snap.units.length?snap.units:[]).forEach(function(u){
+        addUnit(); var blk=$("units").lastChild;
+        Object.keys(u).forEach(function(c){ var e=blk.querySelector("."+c); if(e) e.value=u[c]; });
+      });
+      if($("units").children.length===0) addUnit();
+    }
+  }
+
+  function renderLog(){
+    var arr=logLoad(); var c=$("logList"); c.innerHTML="";
+    if(!arr.length){ c.innerHTML="<div class='logempty'>No saved deals yet — finishing a deal (START DEAL) saves it here automatically.</div>"; return; }
+    arr.forEach(function(rec){
+      var it=el("div","logitem");
+      it.appendChild(el("div","li-main","<b>"+escHtml(rec.label)+"</b><span class='li-sub'>"+(rec.ref?escHtml(rec.ref)+" · ":"")+"saved "+fmtTime(rec.savedAt)+"</span>"));
+      var recall=el("button","li-btn","Recall"); recall.addEventListener("click",function(){ restoreDeal(rec.snap); $("logMsg").textContent="Recalled — review the fields, then START DEAL."; window.scrollTo(0,0); });
+      var exp=el("button","li-btn","Export"); exp.addEventListener("click",function(){ downloadJSON(rec,(rec.label||"deal").replace(/[^\w]+/g,"_")+".deal.json"); });
+      var del=el("button","li-del","×"); del.title="Delete"; del.addEventListener("click",function(){ if(window.confirm("Delete saved deal “"+rec.label+"”?")){ logStore(logLoad().filter(function(x){return x.id!==rec.id;})); renderLog(); } });
+      it.appendChild(recall); it.appendChild(exp); it.appendChild(del);
+      c.appendChild(it);
+    });
+  }
+
+  function saveCurrentDeal(auto){
+    var rec={ id:"d"+Date.now()+"_"+Math.random().toString(36).slice(2,7), label:dealName(), ref:dealRef(), savedAt:Date.now(), snap:snapshotDeal() };
+    var arr=logLoad().filter(function(x){ return !(x.label===rec.label && (x.ref||"")===(rec.ref||"")); });
+    arr.unshift(rec); if(arr.length>200) arr=arr.slice(0,200);
+    var okk=logStore(arr); renderLog();
+    $("logMsg").textContent = okk ? (auto?"Saved to deal log.":"Deal saved to the log.") : "Couldn't save — this browser is blocking local storage (private window?).";
+  }
+
+  function downloadJSON(obj,name){ var blob=new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}); var url=URL.createObjectURL(blob); var a=el("a"); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(url);},2000); }
+
+  $("saveDealBtn").addEventListener("click",function(){ saveCurrentDeal(false); });
+  $("importDealBtn").addEventListener("click",function(){ $("importDealFile").click(); });
+  $("importDealFile").addEventListener("change",function(ev){
+    var f=ev.target.files&&ev.target.files[0]; if(!f){ return; }
+    var rd=new FileReader();
+    rd.onload=function(){
+      try{
+        var obj=JSON.parse(rd.result); var recs=Array.isArray(obj)?obj:[obj]; var arr=logLoad(); var added=0;
+        recs.forEach(function(r){ if(!r||!r.snap) return; if(!r.id) r.id="d"+Date.now()+"_"+Math.random().toString(36).slice(2,7); if(!r.savedAt) r.savedAt=Date.now(); arr=arr.filter(function(x){return x.id!==r.id;}); arr.unshift(r); added++; });
+        logStore(arr); renderLog(); $("logMsg").textContent = added?("Imported "+added+" deal(s)."):"No deals found in that file.";
+      }catch(e){ $("logMsg").textContent="Couldn't read that file — is it a deal export?"; }
+      $("importDealFile").value="";
+    };
+    rd.readAsText(f);
+  });
+
+  renderBanks(); renderForms(); renderLog();
 })();
 </script>
 </body>
