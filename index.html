@@ -653,7 +653,8 @@
     }
     if (rebN) out.push({ f: "destination", v: money(rebN) });
     out.push({ f: "less_tradein", v: "0.00" });
-    var taxLabel = d.taxExempt ? "EXEMPT" : (d.taxPct || "");
+    var taxPctUnit = ""; units.forEach(function (u) { if (!taxPctUnit && u.taxPct) taxPctUnit = u.taxPct; });
+    var taxLabel = d.taxExempt ? "EXEMPT" : (taxPctUnit || d.taxPct || "");
     if (d.dealType === "equipment") {
       // RTV section
       out.push({ f: "trailer_price", v: money(subtotal) });
@@ -725,6 +726,7 @@
     {key:"pelican", name:"Pelican Credit Union", address:"PO Box 40088", city:"Baton Rouge", state:"LA", zip:"70835"},
     {key:"swla", name:"Southwest Louisiana Credit Union", address:"2255 E McNeese Street", city:"Lake Charles", state:"LA", zip:"70607"},
     {key:"sheffield", name:"Sheffield Financial", address:"PO Box 25127", city:"Winston-Salem", state:"NC", zip:"27114"},
+    {key:"kcc", name:"Kubota Credit Corp", address:"PO Box 2046", city:"Grapevine", state:"TX", zip:"76099-9912", elt:"ESKB"},
     {key:"oneoff", name:"One-off lender", oneoff:true},
     {key:"cash", name:"Cash / No lien", cash:true}
   ];
@@ -838,6 +840,7 @@
       "<div class='col'><label>Options desc</label><input type='text' class='u_optdesc' value='INSTALL ACCESSORIES'></div>"+
       "<div class='col'><label>Rebate $</label><input type='text' class='u_rebate'></div>"+
       "<div class='col'><label>Tax $ (if not exempt)</label><input type='text' class='u_tax'></div>"+
+      "<div class='col' style='max-width:110px'><label>Tax rate %</label><input type='text' class='u_taxpct' placeholder='e.g. 10.75'></div>"+
       "</div>";
     d.querySelector(".rm").addEventListener("click",function(){d.remove();});
     $("units").appendChild(d);
@@ -858,7 +861,7 @@
       if(!v("lo_name")) return null;
       return {name:v("lo_name"),address:v("lo_addr"),city:v("lo_city"),state:v("lo_state"),zip:v("lo_zip"),elt:v("lo_elt"),date:v("date")};
     }
-    return {name:selectedBank.name,address:selectedBank.address,city:selectedBank.city,state:selectedBank.state,zip:selectedBank.zip,elt:"",date:v("date")};
+    return {name:selectedBank.name,address:selectedBank.address,city:selectedBank.city,state:selectedBank.state,zip:selectedBank.zip,elt:selectedBank.elt||"",date:v("date")};
   }
   function baseDeal(){
     var d={
@@ -888,7 +891,7 @@
     var arr=[];
     Array.prototype.forEach.call($("units").children,function(u){
       function q(c){var e=u.querySelector("."+c);return e?e.value.trim():"";}
-      arr.push({year:q("u_year"),make:q("u_make"),model:q("u_model"),vin:q("u_vin"),serial:q("u_vin"),hin:"",body:q("u_body"),color:q("u_color"),newUsed:q("u_nu"),stock:q("u_stock"),dealNo:q("u_deal"),price:q("u_price"),options:q("u_options"),optionsDesc:q("u_optdesc"),rebate:q("u_rebate"),tax:q("u_tax")});
+      arr.push({year:q("u_year"),make:q("u_make"),model:q("u_model"),vin:q("u_vin"),serial:q("u_vin"),hin:"",body:q("u_body"),color:q("u_color"),newUsed:q("u_nu"),stock:q("u_stock"),dealNo:q("u_deal"),price:q("u_price"),options:q("u_options"),optionsDesc:q("u_optdesc"),rebate:q("u_rebate"),tax:q("u_tax"),taxPct:q("u_taxpct")});
     });
     return arr;
   }
@@ -934,6 +937,7 @@
   async function generate(){
     $("errbox").innerHTML="";
     var d=baseDeal(); var outputs=[];
+    var nameSlug=((d.buyerIsEntity?d.entityName:[d.lastName,d.firstName].filter(Boolean).join("_"))||"deal").replace(/[^\w]+/g,"_").replace(/^_+|_+$/g,"");
     var units;
     if(dealType==="marine"){ marineUnits(d); units=[d.unit].concat(d.motor?[d.motor]:[],d.trailer?[d.trailer]:[]); }
     else { units=equipUnits(); }
@@ -964,7 +968,7 @@
       var bytes=await fillOne(jobs[i][1], jobs[i][2]);
       filled.push({name:jobs[i][0], bytes:bytes});
       var blob=new Blob([bytes],{type:"application/pdf"}); var url=URL.createObjectURL(blob);
-      var a=el("a"); a.href=url; a.download=jobs[i][0].replace(/[^\w]+/g,"_")+".pdf"; a.textContent="⬇ "+jobs[i][0];
+      var a=el("a"); a.href=url; a.download=jobs[i][0].replace(/[^\w]+/g,"_")+"_"+nameSlug+".pdf"; a.textContent="⬇ "+jobs[i][0];
       results.appendChild(a);
     }
     // combined
@@ -999,7 +1003,7 @@
     buyerIsEntity:false, firstName:"", middleName:"", middleInitial:"", lastName:"", entityName:"", ein:"",
     address:"", city:"", state:"", zip:"", parish:"", phone:"", email:"", dob:"", dl:"", dlState:"",
     cust:"", po:"", salesAssociate:"", date:"", taxExempt:false, downPayment:"", co:CO_SCHEMA,
-    units:[{year:"2026",make:"",model:"",vin:"",body:"",color:"",newUsed:"new",stock:"",dealNo:"",price:"",options:"",optionsDesc:"INSTALL ACCESSORIES",rebate:"",tax:""}],
+    units:[{year:"2026",make:"",model:"",vin:"",body:"",color:"",newUsed:"new",stock:"",dealNo:"",price:"",options:"",optionsDesc:"INSTALL ACCESSORIES",rebate:"",tax:"",taxPct:""}],
     fees:{title:"",doc:"",handling:"",license:"",tire:"",mortgage:""}
   };
   function buildPrompt(){
@@ -1060,7 +1064,7 @@
         addUnit(); var blk=$("units").lastChild;
         function sq(c,val){var e=blk.querySelector("."+c); if(e&&val!==undefined&&val!==null)e.value=val;}
         sq("u_year",u.year);sq("u_make",u.make);sq("u_model",u.model);sq("u_vin",u.vin||u.serial||u.hin);sq("u_body",u.body);sq("u_color",u.color);
-        if(u.newUsed)sq("u_nu",u.newUsed); sq("u_stock",u.stock);sq("u_deal",u.dealNo);sq("u_price",u.price);sq("u_options",u.options);sq("u_optdesc",u.optionsDesc);sq("u_rebate",u.rebate);sq("u_tax",u.tax);
+        if(u.newUsed)sq("u_nu",u.newUsed); sq("u_stock",u.stock);sq("u_deal",u.dealNo);sq("u_price",u.price);sq("u_options",u.options);sq("u_optdesc",u.optionsDesc);sq("u_rebate",u.rebate);sq("u_tax",u.tax);sq("u_taxpct",u.taxPct);
       });
       $("importMsg").textContent="Loaded "+list.length+" unit(s). Review, then START DEAL.";
     }
@@ -1096,7 +1100,7 @@
     });
     Array.prototype.forEach.call($("units").children,function(u){
       function q(c){var e=u.querySelector("."+c);return e?e.value:"";}
-      snap.units.push({u_year:q("u_year"),u_make:q("u_make"),u_model:q("u_model"),u_vin:q("u_vin"),u_body:q("u_body"),u_color:q("u_color"),u_nu:q("u_nu"),u_stock:q("u_stock"),u_deal:q("u_deal"),u_price:q("u_price"),u_options:q("u_options"),u_optdesc:q("u_optdesc"),u_rebate:q("u_rebate"),u_tax:q("u_tax")});
+      snap.units.push({u_year:q("u_year"),u_make:q("u_make"),u_model:q("u_model"),u_vin:q("u_vin"),u_body:q("u_body"),u_color:q("u_color"),u_nu:q("u_nu"),u_stock:q("u_stock"),u_deal:q("u_deal"),u_price:q("u_price"),u_options:q("u_options"),u_optdesc:q("u_optdesc"),u_rebate:q("u_rebate"),u_tax:q("u_tax"),u_taxpct:q("u_taxpct")});
     });
     return snap;
   }
