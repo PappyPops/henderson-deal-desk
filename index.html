@@ -504,8 +504,10 @@
   // u = the titled unit (trailer object for marine, equipment unit for equipment)
   function mapLAVEH(d, u) {
     var isTrailer = (d.dealType === "marine");
-    var cost = parseFloat(money(u.price) || 0) + parseFloat(money(u.options) || 0) - parseFloat(money(u.rebate) || 0);
-    var taxVal = cost;
+    var gross = parseFloat(money(u.price) || 0) + parseFloat(money(u.options) || 0);
+    var rebate = Math.abs(parseFloat(money(u.rebate) || 0));
+    var cost = gross;              // Cost of Vehicle = price (+ accessories), before rebate
+    var taxVal = gross - rebate;   // Tax Value = cost minus rebate
     var tax = d.taxExempt ? 0 : (u.tax || 0);
     // OMV fees
     var title = d.fees.title, lic = d.fees.license, hdlg = d.fees.handling, mtg = d.lien ? (d.fees.mortgage || 0) : 0;
@@ -533,6 +535,7 @@
       { f: "Tax Date", v: d.date || "" },
       { f: "Cost of Vehicle", v: money(cost) },
       { f: "Less Trade", v: "0.00" },
+      { f: "Rebate", v: rebate ? money(rebate) : "" },
       { f: "Tax Value", v: money(taxVal) },
       { f: "Tax", v: money(tax) },
       { f: "Title Fee", v: money(title) },
@@ -595,19 +598,22 @@
     return out;
   }
 
-  // ---------- Bill of Sale (per unit) ----------
-  function mapBOS(d, u) {
+  // ---------- Bill of Sale (all units on one BOS; equipment can list several) ----------
+  function mapBOS(d, units) {
     function n(x) { return parseFloat(money(x) || 0); }
-    var pkg = u.price;
+    if (!Array.isArray(units)) units = [units];
+    units = units.filter(Boolean);
+    var u0 = units[0] || {};
     var optLines = (d.optionLines || []).filter(function (o) { return o && (o.desc || o.price); });
+    var pkg = 0, rebN = 0, taxSum = 0;
+    units.forEach(function (u) { pkg += n(u.price); rebN += Math.abs(n(u.rebate)); taxSum += n(u.tax); });
     var optN;
     if (optLines.length) { optN = 0; optLines.forEach(function (o) { optN += Math.abs(n(o.price)); }); }
-    else { optN = Math.abs(n(u.options)); }   // fall back to the per-unit lump amount
-    var rebN = Math.abs(n(u.rebate));    // rebate always reduces (IDS shows it as a negative)
-    var subtotal = n(pkg) + optN - rebN;
-    var tax = d.taxExempt ? 0 : (u.tax || 0);
+    else { optN = 0; units.forEach(function (u) { optN += Math.abs(n(u.options)); }); }  // fall back to per-unit lumps
+    var subtotal = pkg + optN - rebN;
+    var tax = d.taxExempt ? 0 : taxSum;
     var tire = d.fees.tire || 0;
-    var dmv = (parseFloat(d.fees.title || 0) + parseFloat(d.fees.license || 0) + parseFloat(d.fees.handling || 0));
+    var dmv = parseFloat(d.fees.title || 0) + parseFloat(d.fees.license || 0) + parseFloat(d.fees.handling || 0) + (d.lien ? parseFloat(d.fees.mortgage || 0) : 0);
     var doc = d.fees.doc || 0;
     var wlf = d.fees.wlf || 0, ucc = d.fees.ucc || 0;
     var be = d.backend || {};
@@ -617,7 +623,7 @@
     var total = subtotal + n(tax) + feeTotal + backendTotal;
     var out = [
       { f: "order_no", v: d.po || "" },
-      { f: "hdr_field_1", v: u.dealNo || d.dealNo || "" },
+      { f: "hdr_field_1", v: u0.dealNo || d.dealNo || "" },
       { f: "hdr_field_2", v: d.cust || "" },
       { f: "buyer", v: fullName(d) || d.entityName || "" },
       { f: "date", v: d.date || "" },
@@ -628,19 +634,22 @@
       { f: "state", v: d.state || "" },
       { f: "zip", v: d.zip || "" },
       { f: "email", v: d.email || "" },
-      { f: "unit1_nu", v: (u.newUsed === "used" ? "U" : "N") },
-      { f: "unit1_control", v: u.stock || "" },
-      { f: "unit1_year", v: u.year || "" },
-      { f: "unit1_desc", v: [u.make, u.model, u.color].filter(Boolean).join(" ") },
-      { f: "unit1_serial", v: u.hin || u.vin || u.serial || "" },
-      { f: "unit1_price", v: money(pkg) },
       { f: "subtotal_a", v: money(pkg) }
     ];
+    units.slice(0, 5).forEach(function (u, i) {
+      var k = i + 1;
+      out.push({ f: "unit" + k + "_nu", v: (u.newUsed === "used" ? "U" : "N") });
+      out.push({ f: "unit" + k + "_control", v: u.stock || "" });
+      out.push({ f: "unit" + k + "_year", v: u.year || "" });
+      out.push({ f: "unit" + k + "_desc", v: [u.make, u.model, u.color].filter(Boolean).join(" ") });
+      out.push({ f: "unit" + k + "_serial", v: u.hin || u.vin || u.serial || "" });
+      out.push({ f: "unit" + k + "_price", v: money(u.price) });
+    });
     if (optLines.length) {
       optLines.forEach(function (o, i) { var k = i + 1; out.push({ f: "opt" + k + "_qty", v: o.qty || "" }); out.push({ f: "opt" + k + "_size", v: o.desc || "" }); out.push({ f: "opt" + k + "_price", v: money(o.price) }); });
       out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) });
     } else if (optN) {
-      out.push({ f: "opt1_qty", v: "1" }); out.push({ f: "opt1_size", v: u.optionsDesc || "ACCESSORIES" }); out.push({ f: "opt1_price", v: money(optN) }); out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) });
+      out.push({ f: "opt1_qty", v: "1" }); out.push({ f: "opt1_size", v: u0.optionsDesc || "ACCESSORIES" }); out.push({ f: "opt1_price", v: money(optN) }); out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) });
     }
     if (rebN) out.push({ f: "destination", v: money(rebN) });
     out.push({ f: "less_tradein", v: "0.00" });
@@ -676,7 +685,7 @@
     out.push({ f: "total", v: money(total) });
     out.push({ f: "down_payment", v: money(downPmt) });
     out.push({ f: "balance_due", v: money(total - downPmt) });
-    var note = [d.po ? "PO " + d.po : "", (u.dealNo || d.dealNo) ? "Deal #" + (u.dealNo || d.dealNo) : "", d.taxExempt ? "Tax Exempt" : ""].filter(Boolean).join("  |  ");
+    var note = [d.po ? "PO " + d.po : "", (u0.dealNo || d.dealNo) ? "Deal #" + (u0.dealNo || d.dealNo) : "", d.taxExempt ? "Tax Exempt" : ""].filter(Boolean).join("  |  ");
     if (note) out.push({ f: "exceptions_line1", v: note, page: 1 /*page handled at fill*/ });
     return out;
   }
@@ -894,7 +903,7 @@
       if((e.v===""||e.v==null||e.v===false)&&!e.cb) return;
       try{
         if(e.cb){var cb=form.getCheckBox(e.f);if(e.v)cb.check();else cb.uncheck();}
-        else{form.getTextField(e.f).setText(String(e.v));}
+        else{var tf=form.getTextField(e.f);tf.setText(String(e.v));if(key==="ucc1"){try{tf.setFontSize(9);}catch(_){}}}
       }catch(err){/*field not on this form*/}
     });
     try{form.flatten();}catch(e){}
@@ -940,10 +949,10 @@
       if(selectedForms.bos) jobs.push(["Bill of Sale", "bos", M.mapBOS(d, Object.assign({}, d.unit))]);
       if(selectedForms.poa) jobs.push(["POA", "poa", M.mapPOA(d,d.unit)]);
     } else {
+      if(selectedForms.bos) jobs.push(["Bill of Sale", "bos", M.mapBOS(d,units)]);
       units.forEach(function(u,i){
         var n=units.length>1?(" — unit "+(i+1)):"";
         if(selectedForms.laveh) jobs.push(["LA Vehicle App"+n, "laveh", M.mapLAVEH(d,u)]);
-        if(selectedForms.bos) jobs.push(["Bill of Sale"+n, "bos", M.mapBOS(d,u)]);
         if(selectedForms.poa) jobs.push(["POA"+n, "poa", M.mapPOA(d,u)]);
       });
       if(selectedForms.ucc1 && d.lien) jobs.push(["UCC-1", "ucc1", M.mapUCC1(d,units)]);
