@@ -873,11 +873,110 @@
     ];
   }
 
+  // ---------- Texas Parks & Wildlife marine forms ----------
+  function phoneArea(p) { p = String(p || "").replace(/\D/g, ""); return p.slice(0, 3); }
+  function phoneRest(p) { p = String(p || "").replace(/\D/g, ""); return p.length > 3 ? p.slice(3) : ""; }
+  function dpart(s, i) { var m = String(s || "").split(/[\/\-]/); return m[i] || ""; }
+  var VTYPE_TX = { open: "Open", cabin: "Cabin", pontoon: "Pontoon", sail: "Sail Only", inflatable: "Inflatable", houseboat: "Houseboat" };
+
+  // ---------- TX PWD 143: Boat Application ----------
+  function mapTXBoat(d) {
+    function n(x) { return parseFloat(money(x) || 0); }
+    var u = d.unit || {}, mo = d.motor || {}, l = d.lien;
+    var price = n(u.price);
+    var taxable = price;                                   // boat sales/use tax 6.25%
+    var tax = d.taxExempt ? 0 : Math.round(taxable * 6.25) / 100;
+    var out = [
+      { f: "A", radio: true, v: (u.newUsed === "used" ? "Used" : "New") },
+      { f: "D", radio: true, v: "Purchased from dealer" },
+      { f: "E", radio: true, v: "Title and Registration" },
+      { f: "C serial 3", v: u.hin || "" },
+      { f: "F Last Name or Company", v: d.buyerIsEntity ? (d.entityName || "") : (d.lastName || "") },
+      { f: "F first name", v: d.buyerIsEntity ? "" : (d.firstName || "") },
+      { f: "F MI", v: d.buyerIsEntity ? "" : (d.middleInitial || "") },
+      { f: "F email", v: d.email || "" },
+      { f: "F Area code 2", v: phoneArea(d.phone) }, { f: "F Phone 2", v: phoneRest(d.phone) },
+      { f: "F Address", v: d.address || "" }, { f: "F City", v: d.city || "" }, { f: "F State", v: d.state || "" }, { f: "F Zip", v: d.zip || "" }, { f: "F County", v: d.parish || "" },
+      { f: "F citizen", radio: true, v: "Yes" },
+      { f: "I serial", v: u.hin || "" }, { f: "I make of vessel", v: u.make || "" }, { f: "I model", v: u.model || "" },
+      { f: "I year built", v: u.year || "" }, { f: "I model year", v: u.year || "" },
+      { f: "I feet", v: u.lengthFt || "" }, { f: "I inches", v: u.lengthIn || "" },
+      { f: "I Fuel", radio: true, v: "Gasoline" }, { f: "I Propulsion", radio: true, v: "Propeller" },
+      { f: "I Engine", radio: true, v: "Outboard" }, { f: "I Vessel Use", radio: true, v: "Pleasure" },
+      { f: "J Last Name", v: DEALER.name }, { f: "J City", v: DEALER.city }, { f: "J State", v: DEALER.state },
+      { f: "N 1 month", v: dpart(d.date, 0) }, { f: "N 1 day", v: dpart(d.date, 1) }, { f: "N 1 year", v: dpart(d.date, 2) },
+      { f: "N 2", v: money(price) }, { f: "N 3", v: "0.00" }, { f: "N 4", v: money(taxable) },
+      { f: "N 5", v: money(tax) }, { f: "N 7", v: money(tax) }, { f: "N 9", v: money(tax) },
+      { f: "O company", v: DEALER.name }, { f: "O primary print", v: DEALER.name },
+      { f: "O month", v: dpart(d.date, 0) }, { f: "O day", v: dpart(d.date, 1) }, { f: "O year", v: dpart(d.date, 2) },
+      { f: "P primary print", v: txOwnerName(d) },
+      { f: "P month", v: dpart(d.date, 0) }, { f: "P day", v: dpart(d.date, 1) }, { f: "P year", v: dpart(d.date, 2) }
+    ];
+    if (!d.buyerIsEntity) { out.push({ f: "F ID type", radio: true, v: "Driver License" }); out.push({ f: "F ID number", v: d.dl || "" }); out.push({ f: "F ID state/country", v: d.dlState || "" }); }
+    else { out.push({ f: "F EIN number", v: d.ein || "" }); }
+    if (u.hullMaterial) out.push({ f: "I Hull", radio: true, v: u.hullMaterial });
+    if (u.vesselType) out.push({ f: "I Vessel Type", radio: true, v: (VTYPE_TX[u.vesselType] || "Open") });
+    if (mo && (mo.serial || mo.model)) { out.push({ f: "I motor 1 serial", v: mo.serial || "" }); out.push({ f: "I motor 1 hp", v: mo.hp || "" }); }
+    if (d.co) {
+      out.push({ f: "G Last Name or Company", v: d.co.lastName || "" }); out.push({ f: "G first name", v: d.co.firstName || "" }); out.push({ f: "G MI", v: d.co.middleInitial || d.co.middleName || "" });
+      out.push({ f: "G Address", v: d.co.address || d.address || "" }); out.push({ f: "G City", v: d.co.city || d.city || "" }); out.push({ f: "G State", v: d.co.state || d.state || "" }); out.push({ f: "G Zip", v: d.co.zip || d.zip || "" }); out.push({ f: "G citizen", radio: true, v: "Yes" });
+    }
+    if (l) {
+      out.push({ f: "H Last Name", v: l.name || "" }); out.push({ f: "H Address ", v: l.address || "" }); out.push({ f: "H City 1", v: l.city || "" }); out.push({ f: "H State", v: l.state || "" }); out.push({ f: "H Zip", v: l.zip || "" });
+      if (l.date) { out.push({ f: "H Lien month 2", v: dpart(l.date, 0) }); out.push({ f: "H Lien day 2", v: dpart(l.date, 1) }); out.push({ f: "H Lien year 2", v: dpart(l.date, 2) }); }
+    }
+    return out;
+  }
+
+  // ---------- TX PWD 144: Outboard Motor Application ----------
+  function mapTXMotor(d) {
+    function n(x) { return parseFloat(money(x) || 0); }
+    var mo = d.motor || {}, l = d.lien;
+    var price = n(mo.price);
+    var taxable = price;
+    var tax = d.taxExempt ? 0 : Math.round(taxable * 6.25) / 100;
+    var out = [
+      { f: "A", radio: true, v: ((d.unit && d.unit.newUsed === "used") ? "Used" : "New") },
+      { f: "D", radio: true, v: "purchased from dealer" },
+      { f: "E", radio: true, v: "title" },
+      { f: "F", radio: true, v: (d.buyerIsEntity ? "Company Name" : "Last Name") },
+      { f: "C serial", v: mo.serial || "" },
+      { f: "F Last Name or Company 2", v: d.buyerIsEntity ? (d.entityName || "") : (d.lastName || "") },
+      { f: "F first name 2", v: d.buyerIsEntity ? "" : (d.firstName || "") },
+      { f: "F MI 2", v: d.buyerIsEntity ? "" : (d.middleInitial || "") },
+      { f: "F email 2", v: d.email || "" },
+      { f: "F Area code 3", v: phoneArea(d.phone) }, { f: "F Phone 3", v: phoneRest(d.phone) },
+      { f: "F Address 2", v: d.address || "" }, { f: "F City 2", v: d.city || "" }, { f: "F State 2", v: d.state || "" }, { f: "F Zip 2", v: d.zip || "" }, { f: "F County 2", v: d.parish || "" },
+      { f: "F citizen", radio: true, v: "Yes" },
+      { f: "I serial 2", v: mo.serial || "" }, { f: "I make of motor", v: mo.make || "" },
+      { f: "I year built 2", v: mo.year || "" }, { f: "I model year 2", v: mo.year || "" }, { f: "I hp", v: mo.hp || "" },
+      { f: "J Last Name 2", v: DEALER.name }, { f: "J City 2", v: DEALER.city }, { f: "J State 2", v: DEALER.state },
+      { f: "N 1 month 2", v: dpart(d.date, 0) }, { f: "N 1 day 2", v: dpart(d.date, 1) }, { f: "N 1 year 2", v: dpart(d.date, 2) },
+      { f: "N 2", v: money(price) }, { f: "N 3", v: "0.00" }, { f: "N 4", v: money(taxable) }, { f: "N 5", v: money(tax) }, { f: "N 7", v: money(tax) }, { f: "N 9", v: money(tax) },
+      { f: "O company 2", v: DEALER.name }, { f: "O primary print 2", v: DEALER.name },
+      { f: "O month 2", v: dpart(d.date, 0) }, { f: "O day 2", v: dpart(d.date, 1) }, { f: "O year 2", v: dpart(d.date, 2) },
+      { f: "P primary print 2", v: txOwnerName(d) },
+      { f: "P month 2", v: dpart(d.date, 0) }, { f: "P day 2", v: dpart(d.date, 1) }, { f: "P year 2", v: dpart(d.date, 2) }
+    ];
+    if (!d.buyerIsEntity) { out.push({ f: "F ID type", radio: true, v: "Driver License" }); out.push({ f: "F ID number 2", v: d.dl || "" }); out.push({ f: "F ID state/country 2", v: d.dlState || "" }); }
+    else { out.push({ f: "F EIN number 2", v: d.ein || "" }); }
+    if (d.co) {
+      out.push({ f: "G Last Name or Company 2", v: d.co.lastName || "" }); out.push({ f: "G first name 2", v: d.co.firstName || "" }); out.push({ f: "G MI 2", v: d.co.middleInitial || d.co.middleName || "" });
+      out.push({ f: "G Address 2", v: d.co.address || d.address || "" }); out.push({ f: "G City 2", v: d.co.city || d.city || "" }); out.push({ f: "G State 2", v: d.co.state || d.state || "" }); out.push({ f: "G Zip 2", v: d.co.zip || d.zip || "" }); out.push({ f: "G citizen", radio: true, v: "Yes" });
+    }
+    if (l) {
+      out.push({ f: "H Last Name 2", v: l.name || "" }); out.push({ f: "H Address  2", v: l.address || "" }); out.push({ f: "H City 2", v: l.city || "" }); out.push({ f: "H State 2", v: l.state || "" }); out.push({ f: "H Zip 2", v: l.zip || "" });
+      if (l.date) { out.push({ f: "H Lien month 3", v: dpart(l.date, 0) }); out.push({ f: "H Lien day 3", v: dpart(l.date, 1) }); out.push({ f: "H Lien year 3", v: dpart(l.date, 2) }); }
+    }
+    return out;
+  }
+
   root.HendersonMaps = {
     DEALER: DEALER, money: money, moneyComma: moneyComma,
     mapR1331: mapR1331, mapLDWF: mapLDWF, mapLAVEH: mapLAVEH,
     mapUCC1: mapUCC1, mapBOS: mapBOS, mapPOA: mapPOA,
-    mapTXVeh: mapTXVeh, mapTXPoa: mapTXPoa, mapTXUcc: mapTXUcc, mapTX01163: mapTX01163
+    mapTXVeh: mapTXVeh, mapTXPoa: mapTXPoa, mapTXUcc: mapTXUcc, mapTX01163: mapTX01163,
+    mapTXBoat: mapTXBoat, mapTXMotor: mapTXMotor
   };
 })(typeof window !== "undefined" ? window : (typeof module !== "undefined" ? module.exports : this));
 </script>
@@ -912,13 +1011,15 @@
     bos:{id:"bos",label:"Bill of Sale",sub:"",def:true},
     poa:{id:"poa",label:"POA",sub:"Limited power of attorney",def:true},
     tx_veh:{id:"tx_veh",label:"TX Title/Reg (130-U)",sub:"Unit / trailer titling",def:true},
+    tx_boat:{id:"tx_boat",label:"TX Boat Application",sub:"PWD 143",def:true},
+    tx_motor:{id:"tx_motor",label:"TX Motor Application",sub:"PWD 144",def:true},
     tx_01163:{id:"tx_01163",label:"TX 01-163",sub:"OHV use tax",def:true},
     tx_ucc1:{id:"tx_ucc1",label:"UCC-1 (TX)",sub:"Financing (lien only)",def:true,lienOnly:true},
     tx_poa:{id:"tx_poa",label:"TX POA",sub:"Power of attorney",def:true}
   };
   var FORMSETS = {
     LA:{ marine:[F.r1331,F.ldwf,F.laveh,F.ucc1,F.bos,F.poa], kubota:[F.laveh,F.ucc1,F.bos,F.poa], polaris:[F.laveh,F.ucc1,F.bos,F.poa] },
-    TX:{ marine:[F.tx_veh,F.tx_ucc1,F.bos,F.tx_poa], kubota:[F.tx_veh,F.tx_ucc1,F.bos,F.tx_poa], polaris:[F.tx_veh,F.tx_01163,F.tx_ucc1,F.bos,F.tx_poa] }
+    TX:{ marine:[F.tx_boat,F.tx_motor,F.tx_veh,F.tx_ucc1,F.bos,F.tx_poa], kubota:[F.tx_veh,F.tx_ucc1,F.bos,F.tx_poa], polaris:[F.tx_veh,F.tx_01163,F.tx_ucc1,F.bos,F.tx_poa] }
   };
   // tax-rule defaults per deal type (set the tax y/n checkboxes; user can override)
   var TAXRULES = {
@@ -1122,6 +1223,7 @@
       if((e.v===""||e.v==null||e.v===false)&&!e.cb) return;
       try{
         if(e.cb){var cb=form.getCheckBox(e.f);if(e.v)cb.check();else cb.uncheck();}
+        else if(e.radio){form.getRadioGroup(e.f).select(String(e.v));}
         else{var tf=form.getTextField(e.f);tf.setText(String(e.v));if(FONTSIZE[key]){try{tf.setFontSize(FONTSIZE[key]);}catch(_){}}}
       }catch(err){/*field not on this form*/}
     });
@@ -1164,6 +1266,8 @@
     if(dealState==="TX"){
       if(dealType==="marine"){
         if(selectedForms.bos) jobs.push(["Bill of Sale", "bos", M.mapBOS(d, Object.assign({}, d.unit))]);
+        if(selectedForms.tx_boat) jobs.push(["TX Boat Application", "tx_boat", M.mapTXBoat(d)]);
+        if(selectedForms.tx_motor && d.motor) jobs.push(["TX Motor Application", "tx_motor", M.mapTXMotor(d)]);
         if(selectedForms.tx_veh && d.trailer) jobs.push(["TX Title-Reg (trailer)", "tx_veh", M.mapTXVeh(d,d.trailer)]);
         if(selectedForms.tx_ucc1 && d.lien) jobs.push(["UCC-1 (TX)", "tx_ucc1", M.mapTXUcc(d,[d.unit].concat(d.trailer?[d.trailer]:[]))]);
         if(selectedForms.tx_poa) jobs.push(["TX POA", "tx_poa", M.mapTXPoa(d,d.trailer||d.unit)]);
