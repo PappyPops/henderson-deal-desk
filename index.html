@@ -1112,6 +1112,8 @@
 
   // ---------- fill via pdf-lib ----------
   var PDFLib = window.PDFLib;
+  // forms whose fields auto-size (blow up for short text) — pin a fixed size
+  var FONTSIZE = {ucc1:9, tx_veh:9, tx_poa:10, tx_01163:9, tx_ucc1:9, tx_boat:8, tx_motor:8};
   function b64toBytes(b64){var bin=atob(b64);var len=bin.length;var bytes=new Uint8Array(len);for(var i=0;i<len;i++)bytes[i]=bin.charCodeAt(i);return bytes;}
   async function fillOne(key, entries){
     var pdf=await PDFLib.PDFDocument.load(b64toBytes(window.BLANKS[key]));
@@ -1120,7 +1122,7 @@
       if((e.v===""||e.v==null||e.v===false)&&!e.cb) return;
       try{
         if(e.cb){var cb=form.getCheckBox(e.f);if(e.v)cb.check();else cb.uncheck();}
-        else{var tf=form.getTextField(e.f);tf.setText(String(e.v));if(key==="ucc1"){try{tf.setFontSize(9);}catch(_){}}}
+        else{var tf=form.getTextField(e.f);tf.setText(String(e.v));if(FONTSIZE[key]){try{tf.setFontSize(FONTSIZE[key]);}catch(_){}}}
       }catch(err){/*field not on this form*/}
     });
     try{form.flatten();}catch(e){}
