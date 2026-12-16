@@ -55,7 +55,7 @@
   .checkline{display:flex;align-items:center;gap:8px;margin-top:8px}
   .checkline input{width:16px;height:16px;accent-color:var(--accent)}
   footer{max-width:1040px;margin:0 auto;padding:10px 20px 40px;color:var(--muted);font-size:12px}
-  .loglist{display:flex;flex-direction:column;gap:6px}
+  .loglist{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding-right:4px}
   .logitem{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;background:#fafafa;padding:9px 12px;font-size:13px}
   .logitem .li-main{flex:1;min-width:0}
   .logitem .li-main b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -255,6 +255,20 @@
     </div>
     <div id="optLines"></div>
     <div class="note">The line prices add up to the Bill of Sale "Net Options (b)" and roll into the subtotal. Leave blank if the deal has no itemized options.</div>
+  </div>
+
+  <div class="card">
+    <h2>Trade-In <span class="muted" style="text-transform:none;letter-spacing:0">— optional; prints in the Bill of Sale trade-in box</span></h2>
+    <div class="row">
+      <div class="col" style="flex:3"><label>Description (year / make / model)</label><input type="text" id="trade_desc" placeholder="2019 Polaris Ranger 1000"></div>
+      <div class="col" style="flex:2"><label>Serial / VIN / HIN</label><input type="text" id="trade_serial"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="col"><label>Trade-In Allowance $</label><input type="text" id="trade_allow" placeholder="0.00"></div>
+      <div class="col"><label>Payoff $</label><input type="text" id="trade_payoff" placeholder="0.00"></div>
+      <div class="col" style="flex:2"><label>Payoff to (lienholder)</label><input type="text" id="trade_payoff_to"></div>
+    </div>
+    <div class="note">Allowance lowers the subtotal and the taxable amount. Payoff prints on the "Trade-In Loan Payoff" line and is added back into the total. Leave blank if there's no trade.</div>
   </div>
 
   <div class="card">
@@ -636,14 +650,17 @@
     var optN;
     if (optLines.length) { optN = 0; optLines.forEach(function (o) { optN += Math.abs(n(o.price)); }); }
     else { optN = 0; units.forEach(function (u) { optN += Math.abs(n(u.options)); }); }  // fall back to per-unit lumps
-    var subtotal = pkg + optN - rebN;   // rebate always reduces the price the customer pays
+    var tr = d.trade || {};
+    var tradeAllow = Math.abs(n(tr.allowance));   // trade-in allowance (credit)
+    var payoff = Math.abs(n(tr.payoff));          // loan payoff on the trade (added back)
+    var subtotal = pkg + optN - rebN - tradeAllow;   // rebate + trade-in allowance reduce the price
     var be = d.backend || {};
     var bt = d.backendTax || {};        // which backend items are taxable (per deal-type rules, overridable)
     var beTaxSum = 0;
     ["mechanical", "gap", "battery", "theft", "paint", "prepaid"].forEach(function (k) { if (bt[k]) beTaxSum += n(be[k]); });
     if (be.other1 && bt.other1) beTaxSum += n(be.other1.amt);
     if (be.other2 && bt.other2) beTaxSum += n(be.other2.amt);
-    var taxableBase = pkg + optN - rebCut + beTaxSum;
+    var taxableBase = pkg + optN - rebCut - tradeAllow + beTaxSum;   // trade-in reduces taxable base
     var rateN = parseFloat(rate) || 0;
     var tax = d.taxExempt ? 0 : (taxSum > 0 ? taxSum : (rateN ? Math.round(taxableBase * rateN) / 100 : 0));
     var tire = d.fees.tire || 0;
@@ -653,11 +670,11 @@
     var backendTotal = n(be.mechanical) + n(be.gap) + n(be.battery) + n(be.theft) + n(be.paint) + n(be.prepaid) + n(be.other1 && be.other1.amt) + n(be.other2 && be.other2.amt);
     var feeTotal = n(tire) + dmv + n(doc) + n(wlf) + n(ucc);
     var downPmt = Math.abs(n(d.downPayment));
-    var total = subtotal + n(tax) + feeTotal + backendTotal;
+    var total = subtotal + n(tax) + feeTotal + backendTotal + payoff;
     var out = [
       { f: "order_no", v: d.po || "" },
-      { f: "hdr_field_1", v: u0.dealNo || d.dealNo || "" },
-      { f: "hdr_field_2", v: d.cust || "" },
+      { f: "hdr_field_1", v: u0.dealNo || d.dealNo || "", fs: 13 },
+      { f: "hdr_field_2", v: d.cust || "", fs: 13 },
       { f: "buyer", v: fullName(d) || d.entityName || "" },
       { f: "date", v: d.date || "" },
       { f: "sales_associate", v: d.salesAssociate || "" },
@@ -667,6 +684,8 @@
       { f: "state", v: d.state || "" },
       { f: "zip", v: d.zip || "" },
       { f: "email", v: d.email || "" },
+      { f: "dl_number", v: d.buyerIsEntity ? ("TAX ID " + (d.ein || "")) : (d.dl || "") },
+      { f: "dl_state", v: d.dlState || "" },
       { f: "subtotal_a", v: money(pkg) }
     ];
     units.slice(0, 5).forEach(function (u, i) {
@@ -685,22 +704,37 @@
       out.push({ f: "opt1_qty", v: "1" }); out.push({ f: "opt1_size", v: u0.optionsDesc || "ACCESSORIES" }); out.push({ f: "opt1_price", v: money(optN) }); out.push({ f: "total_options_b", v: money(optN) }); out.push({ f: "total_options", v: money(optN) });
     }
     if (rebN) out.push({ f: "destination", v: money(rebN) });
-    out.push({ f: "less_tradein", v: "0.00" });
+    var preTrade = subtotal + tradeAllow;   // price before the trade-in deduction
     var taxPctUnit = ""; units.forEach(function (u) { if (!taxPctUnit && u.taxPct) taxPctUnit = u.taxPct; });
     var taxLabel = d.taxExempt ? "EXEMPT" : (taxPctUnit || d.taxPct || "");
     if (d.dealType !== "marine") {
       // RTV section
-      out.push({ f: "trailer_price", v: money(subtotal) });
-      out.push({ f: "less_tradein_trailer", v: "0.00" });
+      out.push({ f: "less_tradein", v: "0.00" });
+      out.push({ f: "trailer_price", v: money(preTrade) });
+      out.push({ f: "less_tradein_trailer", v: tradeAllow ? money(tradeAllow) : "0.00" });
       out.push({ f: "subtotal_trailer", v: money(subtotal) });
       out.push({ f: "trailer_tax_pct", v: taxLabel });
       out.push({ f: "trailer_tax", v: money(tax) });
     } else {
       // boat section
-      out.push({ f: "prep", v: money(subtotal) });
+      out.push({ f: "prep", v: money(preTrade) });
+      out.push({ f: "less_tradein", v: tradeAllow ? money(tradeAllow) : "0.00" });
       out.push({ f: "subtotal_abcde", v: money(subtotal) });
       out.push({ f: "sales_tax_pct", v: taxLabel });
       out.push({ f: "sales_tax", v: money(tax) });
+    }
+    // trade-in description box + loan payoff
+    if (tradeAllow || payoff || tr.desc) {
+      if (tr.desc) out.push({ f: "tradein1_desc", v: tr.desc });
+      if (tr.serial) out.push({ f: "tradein1_serial", v: tr.serial });
+      if (tradeAllow) { out.push({ f: "tradein1_allowance", v: money(tradeAllow) }); out.push({ f: "total_tradein_allowance", v: money(tradeAllow) }); }
+      if (payoff) {
+        out.push({ f: "tradein_payoff", v: money(payoff) });
+        out.push({ f: "payoff_to", v: tr.payoffTo || "" });
+        out.push({ f: "payoff_to_amt", v: money(payoff) });
+        out.push({ f: "other_desc", v: "Trade-In Loan Payoff" });
+        out.push({ f: "other_amt", v: money(payoff) });
+      }
     }
     out.push({ f: "ldeq_fee", v: money(tire) });
     out.push({ f: "dmv_fees", v: money(dmv) });
@@ -1189,6 +1223,7 @@
       backend:{mechanical:v("be_mech"),gap:v("be_gap"),battery:v("be_batt"),theft:v("be_theft"),paint:v("be_paint"),prepaid:v("be_prepaid"),other1:{label:v("be_o1_label"),amt:v("be_o1_amt")},other2:{label:v("be_o2_label"),amt:v("be_o2_amt")}},
       backendTax:{mechanical:$("be_mech_tax").checked,gap:$("be_gap_tax").checked,battery:$("be_batt_tax").checked,theft:$("be_theft_tax").checked,paint:$("be_paint_tax").checked,prepaid:$("be_prepaid_tax").checked,other1:$("be_o1_tax").checked,other2:$("be_o2_tax").checked},
       optionLines:gatherOptions(),
+      trade:{desc:v("trade_desc"),serial:v("trade_serial"),allowance:num("trade_allow"),payoff:num("trade_payoff"),payoffTo:v("trade_payoff_to")},
       lien:lienObj()
     };
     if($("hasCo").checked){
@@ -1224,7 +1259,7 @@
       try{
         if(e.cb){var cb=form.getCheckBox(e.f);if(e.v)cb.check();else cb.uncheck();}
         else if(e.radio){form.getRadioGroup(e.f).select(String(e.v));}
-        else{var tf=form.getTextField(e.f);tf.setText(String(e.v));if(FONTSIZE[key]){try{tf.setFontSize(FONTSIZE[key]);}catch(_){}}}
+        else{var tf=form.getTextField(e.f);tf.setText(String(e.v));var fsz=(e.fs!=null)?e.fs:FONTSIZE[key];if(fsz){try{tf.setFontSize(fsz);}catch(_){}}}
       }catch(err){/*field not on this form*/}
     });
     try{form.flatten();}catch(e){}
