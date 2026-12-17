@@ -537,12 +537,14 @@
 
   // ---------- LA Vehicle Application (per unit: trailer for marine, the unit for equipment) ----------
   // u = the titled unit (trailer object for marine, equipment unit for equipment)
-  function mapLAVEH(d, u) {
+  function mapLAVEH(d, u, applyTrade) {
     var isTrailer = (d.dealType === "marine");
     var gross = parseFloat(money(u.price) || 0) + parseFloat(money(u.options) || 0);
     var rebate = Math.abs(parseFloat(money(u.rebate) || 0));
+    var tr = d.trade || {};
+    var tradeAllow = applyTrade ? Math.abs(parseFloat(money(tr.allowance) || 0)) : 0;   // trade-in only on the primary titled unit
     var cost = gross;              // Cost of Vehicle = price (+ accessories), before rebate
-    var taxVal = gross - (u.rebateCutsTax ? rebate : 0);   // Tax Value = cost minus rebate only when the rebate cuts tax
+    var taxVal = gross - (u.rebateCutsTax ? rebate : 0) - tradeAllow;   // Tax Value = cost minus rebate (when it cuts tax) and the trade-in
     var rateN = parseFloat(u.taxPct) || 0;
     var tax = d.taxExempt ? 0 : (parseFloat(money(u.tax) || 0) > 0 ? parseFloat(money(u.tax) || 0) : (rateN ? Math.round(taxVal * rateN) / 100 : 0));
     // OMV fees
@@ -570,7 +572,7 @@
       { f: "Date Acquired", v: d.date || "" },
       { f: "Tax Date", v: d.date || "" },
       { f: "Cost of Vehicle", v: money(cost) },
-      { f: "Less Trade", v: "0.00" },
+      { f: "Less Trade", v: tradeAllow ? money(tradeAllow) : "0.00" },
       { f: "Rebate", v: rebate ? money(rebate) : "" },
       { f: "Tax Value", v: money(taxVal) },
       { f: "Tax", v: money(tax) },
@@ -580,7 +582,9 @@
       { f: "Mtg Fee", v: money(mtg) },
       { f: "Total Fees", v: money(totalFees) },
       { f: "Total Taxes", v: money(tax) },
-      { f: "Grand Total", v: money(grand) }
+      { f: "Grand Total", v: money(grand) },
+      { f: "Date1", v: d.date || "" },                 // applicant signature date
+      { f: "Date2", v: d.co ? (d.date || "") : "" }     // co-applicant signature date
     ];
     if (d.lien) {
       out.push({ f: "ELTs", v: d.lien.elt || "" });
@@ -764,11 +768,21 @@
 
   // ---------- POA (per unit; names left blank by preference) ----------
   function mapPOA(d, u) {
+    var serial = u.hin || u.vin || u.serial || "";
+    if (d.dealType !== "marine") {
+      // Kubota RTV / Polaris: always one unit — seat it on the bottom row, right above the YEAR/MAKE/MODEL line
+      return [
+        { f: "trailer_year", v: u.year || "" },
+        { f: "trailer_make", v: u.make || "" },
+        { f: "trailer_model", v: u.model || "" },
+        { f: "boat_hid", v: serial }
+      ];
+    }
     return [
       { f: "boat_year", v: u.year || "" },
       { f: "boat_make", v: u.make || "" },
       { f: "boat_model", v: u.model || "" },
-      { f: "boat_hid", v: u.hin || u.vin || u.serial || "" }
+      { f: "boat_hid", v: serial }
     ];
   }
 
@@ -1327,7 +1341,7 @@
       if(selectedForms.bos) jobs.push(["Bill of Sale", "bos", M.mapBOS(d,units)]);
       units.forEach(function(u,i){
         var n=units.length>1?(" — unit "+(i+1)):"";
-        if(selectedForms.laveh) jobs.push(["LA Vehicle App"+n, "laveh", M.mapLAVEH(d,u)]);
+        if(selectedForms.laveh) jobs.push(["LA Vehicle App"+n, "laveh", M.mapLAVEH(d,u,i===0)]);
         if(selectedForms.poa) jobs.push(["POA"+n, "poa", M.mapPOA(d,u)]);
       });
       if(selectedForms.ucc1 && d.lien) jobs.push(["UCC-1", "ucc1", M.mapUCC1(d,units)]);
