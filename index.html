@@ -1351,24 +1351,30 @@
     var filled=[];
     for(var i=0;i<jobs.length;i++){
       var bytes=await fillOne(jobs[i][1], jobs[i][2]);
-      filled.push({name:jobs[i][0], bytes:bytes});
+      filled.push({name:jobs[i][0], key:jobs[i][1], bytes:bytes});
       var blob=new Blob([bytes],{type:"application/pdf"}); var url=URL.createObjectURL(blob);
       var a=el("a"); a.href=url; a.download=jobs[i][0].replace(/[^\w]+/g,"_")+"_"+nameSlug+".pdf"; a.textContent="⬇ "+jobs[i][0];
       results.appendChild(a);
     }
-    // combined
+    // combined — default copies per form: Bill of Sale printed in triplicate, everything else in duplicate
+    var COPIES={ bos:3 };   // any form not listed here defaults to 2 copies
+    var copyNote=[];
     var merged=await PDFLib.PDFDocument.create();
     for(var j=0;j<filled.length;j++){
-      var src=await PDFLib.PDFDocument.load(filled[j].bytes);
-      var pages=await merged.copyPages(src,src.getPageIndices());
-      pages.forEach(function(p){merged.addPage(p);});
+      var nCopies=COPIES[filled[j].key]||2;
+      copyNote.push(filled[j].name+" ×"+nCopies);
+      for(var c=0;c<nCopies;c++){
+        var src=await PDFLib.PDFDocument.load(filled[j].bytes);
+        var pages=await merged.copyPages(src,src.getPageIndices());
+        pages.forEach(function(p){merged.addPage(p);});
+      }
     }
     var mbytes=await merged.save();
     var mblob=new Blob([mbytes],{type:"application/pdf"}); var murl=URL.createObjectURL(mblob);
     var cb=$("combinedBtn"); cb.disabled=false;
     cb.onclick=function(){window.open(murl,"_blank");};
     try{ saveCurrentDeal(true); }catch(e){}
-    $("errbox").innerHTML="<div class='err' style='background:var(--okbg);color:#1f5138;border-color:#bcd9c8'><b>Done — "+filled.length+" document(s) generated.</b> Click \"Open combined PDF\" to print them all, or download individually below. <span class='muted'>Saved to the deal log up top.</span></div>";
+    $("errbox").innerHTML="<div class='err' style='background:var(--okbg);color:#1f5138;border-color:#bcd9c8'><b>Done — "+filled.length+" document(s) generated.</b> Click \"Open combined PDF\" to print the whole stack (Bill of Sale ×3, all others ×2), or download a single copy of each below. <span class='muted'>Copies in this print: "+copyNote.join(", ")+". Saved to the deal log up top.</span></div>";
   }
 
   $("startBtn").addEventListener("click",function(){ generate().catch(function(e){ $("errbox").innerHTML="<div class='err'>Error: "+e.message+"</div>"; }); });
