@@ -1358,15 +1358,26 @@
     }
     // combined — default copies per form: Bill of Sale printed in triplicate, everything else in duplicate
     var COPIES={ bos:3 };   // any form not listed here defaults to 2 copies
+    // keep only the first N pages of these forms (drop unneeded trailing pages)
+    var TRIM={ r1331:2, tx_boat:2, tx_motor:2 };
     var copyNote=[];
     var merged=await PDFLib.PDFDocument.create();
     for(var j=0;j<filled.length;j++){
-      var nCopies=COPIES[filled[j].key]||2;
+      var key=filled[j].key;
+      var nCopies=COPIES[key]||2;
       copyNote.push(filled[j].name+" ×"+nCopies);
       for(var c=0;c<nCopies;c++){
         var src=await PDFLib.PDFDocument.load(filled[j].bytes);
-        var pages=await merged.copyPages(src,src.getPageIndices());
+        var idx=src.getPageIndices();
+        if(TRIM[key] && idx.length>TRIM[key]) idx=idx.slice(0,TRIM[key]);
+        var pages=await merged.copyPages(src,idx);
         pages.forEach(function(p){merged.addPage(p);});
+        // pad to an even page count so each copy prints two-sided on its own sheet(s)
+        if(idx.length % 2 === 1){
+          var last=merged.getPage(merged.getPageCount()-1);
+          var sz=last.getSize();
+          merged.addPage([sz.width, sz.height]);   // blank back
+        }
       }
     }
     var mbytes=await merged.save();
